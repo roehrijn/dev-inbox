@@ -562,36 +562,46 @@ func hiddenFromList(it api.InboxItem, all bool) bool {
 // groupItems sorts items into displaySections order; inside a section the highest score
 // comes first, then the most recently updated, and stacked PRs follow the PR they are
 // stacked on. Items without a known model section are dropped. Hidden items go to the
-// hidden section of their tab whatever the view and score; of the others, those matching
-// hiddenFromList are only counted in section.hidden, unless a listed PR of their section
-// is stacked on them.
+// hidden section of their tab whatever the view and score. The other PRs of a stack all go
+// to the section of its bottom-most PR; they are listed when any of them is listed on its
+// own, that is does not match hiddenFromList, and only counted in section.hidden otherwise.
 func groupItems(items []api.InboxItem, all bool) []section {
 	secs := make([]section, len(displaySections))
-	filtered := make([][]api.InboxItem, len(displaySections))
 	idx := map[model.Section]int{}
 	for i, id := range displaySections {
 		secs[i].id = id
 		idx[id] = i
 	}
-	for _, it := range items {
-		if !slices.Contains(model.Sections, it.Section) {
+	heads := map[branch]int{}
+	for n, it := range items {
+		if slices.Contains(model.Sections, it.Section) && !it.Hidden && it.PR.HeadRef != "" {
+			heads[branchOf(it.PR.Key, it.PR.HeadRef)] = n
+		}
+	}
+	root := make([]int, len(items))
+	listed := map[int]bool{}
+	for n, it := range items {
+		if !slices.Contains(model.Sections, it.Section) || it.Hidden {
 			continue
 		}
-		i := idx[it.Section]
+		root[n] = stackRoot(items, heads, n)
+		listed[root[n]] = listed[root[n]] || !hiddenFromList(it, all)
+	}
+	for n, it := range items {
 		switch {
+		case !slices.Contains(model.Sections, it.Section):
 		case it.Hidden:
-			i = idx[hiddenSections[sectionTab[it.Section]]]
-		case hiddenFromList(it, all):
-			filtered[i] = append(filtered[i], it)
-			continue
+			i := idx[hiddenSections[sectionTab[it.Section]]]
+			secs[i].items = append(secs[i].items, it)
+		case listed[root[n]]:
+			i := idx[items[root[n]].Section]
+			secs[i].items = append(secs[i].items, it)
+		default:
+			secs[idx[items[root[n]].Section]].hidden++
 		}
-		secs[i].items = append(secs[i].items, it)
 	}
 	for i := range secs {
 		s := &secs[i]
-		bases := stackBases(s.items, filtered[i])
-		s.items = append(s.items, bases...)
-		s.hidden = len(filtered[i]) - len(bases)
 		slices.SortStableFunc(s.items, func(x, y api.InboxItem) int {
 			if c := cmp.Compare(y.Score, x.Score); c != 0 {
 				return c
@@ -612,31 +622,19 @@ func branchOf(k model.PRKey, ref string) branch {
 	return branch{strings.ToLower(k.Owner), strings.ToLower(k.Repo), ref}
 }
 
-// stackBases returns the items of filtered that a PR of listed is stacked on, directly or
-// through other items of filtered.
-func stackBases(listed, filtered []api.InboxItem) []api.InboxItem {
-	heads := map[branch]int{}
-	for i, it := range filtered {
-		if it.PR.HeadRef != "" {
-			heads[branchOf(it.PR.Key, it.PR.HeadRef)] = i
+// stackRoot returns the bottom-most PR of the stack item n is in, following base branches
+// through heads, or n itself when the stack is a cycle.
+func stackRoot(items []api.InboxItem, heads map[branch]int, n int) int {
+	r := n
+	for range items {
+		it := items[r]
+		p, ok := heads[branchOf(it.PR.Key, it.PR.BaseRef)]
+		if !ok || it.PR.BaseRef == "" || p == r {
+			return r
 		}
+		r = p
 	}
-	var bases []api.InboxItem
-	taken := make([]bool, len(filtered))
-	queue := slices.Clone(listed)
-	for len(queue) > 0 {
-		it := queue[0]
-		queue = queue[1:]
-		if it.PR.BaseRef == "" {
-			continue
-		}
-		if p, ok := heads[branchOf(it.PR.Key, it.PR.BaseRef)]; ok && !taken[p] {
-			taken[p] = true
-			bases = append(bases, filtered[p])
-			queue = append(queue, filtered[p])
-		}
-	}
-	return bases
+	return n
 }
 
 // nestStacks moves every PR whose base branch is the head branch of another of items, in
