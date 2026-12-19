@@ -718,6 +718,38 @@ func TestServe(t *testing.T) {
 	}
 }
 
+func TestServeLargeReplies(t *testing.T) {
+	b := startBus(t, t.TempDir())
+	err := b.Serve("devinbox.api.big", func(_ context.Context, req []byte) (any, error) {
+		var n int
+		if err := json.Unmarshal(req, &n); err != nil {
+			return nil, err
+		}
+		return strings.Repeat("x", n), nil
+	})
+	if err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	nc := connect(t, b)
+
+	reply, err := nc.Request("devinbox.api.big", []byte("2000000"), 5*time.Second)
+	if err != nil {
+		t.Fatalf("request of 2 MB: %v", err)
+	}
+	if len(reply.Data) != 2000002 {
+		t.Fatalf("reply of %d bytes, want 2000002", len(reply.Data))
+	}
+
+	reply, err = nc.Request("devinbox.api.big", []byte("9000000"), 5*time.Second)
+	if err != nil {
+		t.Fatalf("request of 9 MB: %v", err)
+	}
+	var e errorReply
+	if err := json.Unmarshal(reply.Data, &e); err != nil || !strings.Contains(e.Error, "exceeds the maximum payload") {
+		t.Fatalf("reply = %.200s, want a maximum payload error", reply.Data)
+	}
+}
+
 func TestRestartKeepsStreamAndConsumers(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()

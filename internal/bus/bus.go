@@ -36,6 +36,10 @@ const (
 
 	apiQueueGroup = "devinbox-api"
 	serveTimeout  = 30 * time.Second
+
+	// maxPayload lifts the 1 MB default, which the inbox list outgrows at about 50 to 150
+	// open PRs. 8 MB is the largest size NATS recommends.
+	maxPayload = 8 << 20
 )
 
 type Config struct {
@@ -97,6 +101,7 @@ func Start(cfg Config) (*Bus, error) {
 		Port:                   cfg.Port,
 		JetStream:              true,
 		StoreDir:               cfg.StoreDir,
+		MaxPayload:             maxPayload,
 		NoSigs:                 true,
 		DisableJetStreamBanner: true,
 	})
@@ -409,7 +414,8 @@ type errorReply struct {
 }
 
 // Serve answers requests on subject with the JSON encoding of fn's result. When fn fails the reply is
-// {"error": "..."}. Requests are handled one at a time per subject, each with a 30 second context.
+// {"error": "..."}, as it is when the reply exceeds the maximum payload, so the requester does not
+// time out. Requests are handled one at a time per subject, each with a 30 second context.
 func (b *Bus) Serve(subject string, fn func(ctx context.Context, req []byte) (any, error)) error {
 	_, err := b.nc.QueueSubscribe(subject, apiQueueGroup, func(msg *nats.Msg) {
 		ctx, cancel := context.WithTimeout(b.ctx, serveTimeout)
@@ -425,7 +431,13 @@ func (b *Bus) Serve(subject string, fn func(ctx context.Context, req []byte) (an
 		if msg.Reply == "" {
 			return
 		}
-		if err := msg.Respond(body); err != nil {
+		err = msg.Respond(body)
+		if errors.Is(err, nats.ErrMaxPayload) {
+			b.log.Warn("reply exceeds maximum payload", "subject", subject, "bytes", len(body))
+			body, _ = json.Marshal(errorReply{Error: fmt.Sprintf("reply of %d bytes exceeds the maximum payload", len(body))})
+			err = msg.Respond(body)
+		}
+		if err != nil {
 			b.log.Warn("reply to request", "subject", subject, "err", err)
 		}
 	})
