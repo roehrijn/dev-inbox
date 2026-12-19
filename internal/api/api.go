@@ -3,8 +3,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,13 +76,51 @@ type InboxItem struct {
 	Annotations []model.Annotation `json:"annotations,omitempty"`
 }
 
-type ListRequest struct{}
+// ListRequest asks for all open tracked PRs in one reply, or with Paged for one page of
+// them, which keeps the reply below the NATS maximum payload however many PRs are tracked.
+// Pages hold PRs in key order, starting after the PR After.
+type ListRequest struct {
+	Paged bool         `json:"paged,omitempty"`
+	After *model.PRKey `json:"after,omitempty"`
+}
 
-// ListResponse holds all open tracked PRs, without comments and with PR-level annotations only.
+// ListResponse holds open tracked PRs, without comments and with PR-level annotations only,
+// most recently updated first unless paged. Next is the After of the next page, nil on the
+// last page.
 type ListResponse struct {
 	Viewer model.Viewer `json:"viewer"`
 	Items  []InboxItem  `json:"items"`
+	Next   *model.PRKey `json:"next,omitempty"`
 	Error  string       `json:"error,omitempty"`
+}
+
+// ListAll lists all open tracked PRs page by page with request and returns them in one
+// response, most recently updated first like an unpaged list.
+func ListAll(ctx context.Context, request func(context.Context, ListRequest) (ListResponse, error)) (ListResponse, error) {
+	var all ListResponse
+	req := ListRequest{Paged: true}
+	for {
+		resp, err := request(ctx, req)
+		if err == nil && resp.Error != "" {
+			err = errors.New(resp.Error)
+		}
+		if err != nil {
+			return ListResponse{}, err
+		}
+		all.Viewer = resp.Viewer
+		all.Items = append(all.Items, resp.Items...)
+		if resp.Next == nil {
+			break
+		}
+		if len(resp.Items) == 0 {
+			return ListResponse{}, fmt.Errorf("list page after %v is empty but not the last", req.After)
+		}
+		req.After = resp.Next
+	}
+	slices.SortStableFunc(all.Items, func(x, y InboxItem) int {
+		return y.PR.UpdatedAt.Compare(x.PR.UpdatedAt)
+	})
+	return all, nil
 }
 
 type GetRequest struct {

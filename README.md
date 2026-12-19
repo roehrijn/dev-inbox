@@ -406,7 +406,7 @@ Request/reply with JSON bodies. Failures reply with `{"error": "..."}`.
 
 | Subject | Request | Response |
 |---|---|---|
-| `devinbox.api.inbox.list` | `{}` | Viewer and all open tracked PRs with their section and PR-level annotations |
+| `devinbox.api.inbox.list` | `{}`, or `{"paged": true, "after": {...}}` for one page | Viewer and all open tracked PRs with their section and PR-level annotations; a page also has `next`, the `after` of the next page, until the last |
 | `devinbox.api.pr.get` | `{"pr": {"owner": "...", "repo": "...", "number": 1}}` | One PR with comments and all annotations |
 | `devinbox.api.annotate` | `{"annotation": {"pr": {...}, "key": "ns.key", "value": ...}}` | Empty on success; a `null` value deletes the annotation |
 | `devinbox.api.pr.track` | `{"pr": {"owner": "...", "repo": "...", "number": 1}}` | `{}` once queued; `{"known": true}` if the PR is already stored and nothing was queued |
@@ -414,6 +414,9 @@ Request/reply with JSON bodies. Failures reply with `{"error": "..."}`.
 ```sh
 nats --server nats://127.0.0.1:14222 request devinbox.api.inbox.list '{}'
 ```
+
+An unpaged list fails once it exceeds the 8 MB NATS maximum payload. Pages hold PRs in key order and stay below
+512 KiB, apart from a page with a single larger PR.
 
 `devinbox.api.pr.track` asks the daemon to start tracking a PR it does not know yet, which annotations alone cannot
 do. It replies at once and fetches the PR in the background, so `devinbox.api.pr.get` finds it a moment later.

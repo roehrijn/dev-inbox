@@ -2,11 +2,13 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/roehrijn/dev-inbox/internal/api"
@@ -28,14 +30,64 @@ func (d *daemon) serveAPI() error {
 	return nil
 }
 
-func (d *daemon) handleList(ctx context.Context, _ []byte) (any, error) {
+// listPageBytes caps the encoded items of a list page at half the default NATS maximum
+// payload; a page holds at least one item whatever its size.
+const listPageBytes = 512 << 10
+
+func (d *daemon) handleList(ctx context.Context, req []byte) (any, error) {
+	var r api.ListRequest
+	if len(req) > 0 {
+		if err := json.Unmarshal(req, &r); err != nil {
+			return nil, fmt.Errorf("decode request: %w", err)
+		}
+	}
+	resp, err := d.listAll(ctx)
+	if err != nil || !r.Paged {
+		return resp, err
+	}
+	slices.SortFunc(resp.Items, func(x, y api.InboxItem) int { return compareKeys(x.PR.Key, y.PR.Key) })
+	items := resp.Items
+	if r.After != nil {
+		i, found := slices.BinarySearchFunc(items, *r.After, func(it api.InboxItem, k model.PRKey) int {
+			return compareKeys(it.PR.Key, k)
+		})
+		if found {
+			i++
+		}
+		items = items[i:]
+	}
+	size := 0
+	for i, it := range items {
+		b, err := json.Marshal(it)
+		if err != nil {
+			return nil, err
+		}
+		if size += len(b); i > 0 && size > listPageBytes {
+			resp.Items, resp.Next = items[:i], &items[i-1].PR.Key
+			return resp, nil
+		}
+	}
+	resp.Items = items
+	return resp, nil
+}
+
+// compareKeys orders PR keys by owner and repo, ignoring case, then number.
+func compareKeys(x, y model.PRKey) int {
+	return cmp.Or(
+		strings.Compare(strings.ToLower(x.Owner), strings.ToLower(y.Owner)),
+		strings.Compare(strings.ToLower(x.Repo), strings.ToLower(y.Repo)),
+		cmp.Compare(x.Number, y.Number),
+	)
+}
+
+func (d *daemon) listAll(ctx context.Context) (api.ListResponse, error) {
 	prs, err := d.store.ListPRs(ctx, true)
 	if err != nil {
-		return nil, err
+		return api.ListResponse{}, err
 	}
 	annotations, err := d.store.AnnotationsByPR(ctx)
 	if err != nil {
-		return nil, err
+		return api.ListResponse{}, err
 	}
 	in := d.inputs(nil)
 	items := make([]api.InboxItem, 0, len(prs))

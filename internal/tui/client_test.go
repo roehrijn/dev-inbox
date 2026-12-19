@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -114,8 +115,10 @@ func TestClientAgainstEmbeddedNATS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(roundTrip(t, list), gotList) {
-		t.Fatalf("List decoded\n%+v\nwant\n%+v", gotList, list)
+	wantList := roundTrip(t, list)
+	slices.SortStableFunc(wantList.Items, func(x, y api.InboxItem) int { return y.PR.UpdatedAt.Compare(x.PR.UpdatedAt) })
+	if !reflect.DeepEqual(wantList, gotList) {
+		t.Fatalf("List decoded\n%+v\nwant\n%+v", gotList, wantList)
 	}
 
 	want := fixtureDetail()

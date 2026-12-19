@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -635,6 +636,60 @@ func TestRateLimitPausesAllCalls(t *testing.T) {
 	eventually(t, "notification polls resumed", func() bool {
 		return slices.ContainsFunc(gh.callsOf("Notifications"), func(c ghCall) bool { return !c.at.Before(reset) })
 	})
+}
+
+func TestListPages(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var prs []model.PR
+	for n := 1; n <= 12; n++ {
+		pr := requestedPR(n)
+		pr.Title = strings.Repeat("x", 100<<10)
+		// Updates in an order different from the key order.
+		pr.UpdatedAt = baseTime.Add(time.Duration((n*5)%12) * time.Minute)
+		prs = append(prs, pr)
+	}
+	seed(t, dir, true, prs...)
+	r := startDaemon(t, testConfig(dir), newFake(prs...))
+
+	unpaged := request[api.ListResponse](t, r.nc, api.SubjectList, api.ListRequest{})
+	pages := 0
+	paged, err := api.ListAll(context.Background(), func(_ context.Context, req api.ListRequest) (api.ListResponse, error) {
+		pages++
+		resp := request[api.ListResponse](t, r.nc, api.SubjectList, req)
+		if size := len(mustJSON(t, resp)); size > 1<<20 {
+			t.Errorf("page %d is %d bytes", pages, size)
+		}
+		return resp, nil
+	})
+	if err != nil {
+		t.Fatalf("ListAll: %v", err)
+	}
+	if pages < 3 {
+		t.Errorf("listed in %d pages, want at least 3", pages)
+	}
+	keys := func(items []api.InboxItem) []model.PRKey {
+		var ks []model.PRKey
+		for _, it := range items {
+			ks = append(ks, it.PR.Key)
+		}
+		return ks
+	}
+	if got, want := keys(paged.Items), keys(unpaged.Items); len(want) != 12 || !slices.Equal(got, want) {
+		t.Errorf("paged keys %v, want unpaged %v", got, want)
+	}
+	if paged.Viewer.Login != unpaged.Viewer.Login {
+		t.Errorf("viewer = %+v, want %+v", paged.Viewer, unpaged.Viewer)
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func TestAPI(t *testing.T) {

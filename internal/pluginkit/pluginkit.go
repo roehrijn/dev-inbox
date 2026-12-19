@@ -5,7 +5,6 @@ package pluginkit
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -93,14 +92,11 @@ func (c *Client) AwaitDaemon(ctx context.Context) (api.ListResponse, bool) {
 }
 
 func (c *Client) List(ctx context.Context) (api.ListResponse, error) {
-	var resp api.ListResponse
-	if err := c.Request(ctx, api.SubjectList, api.ListRequest{}, &resp); err != nil {
+	return api.ListAll(ctx, func(ctx context.Context, req api.ListRequest) (api.ListResponse, error) {
+		var resp api.ListResponse
+		err := c.Request(ctx, api.SubjectList, req, &resp)
 		return resp, err
-	}
-	if resp.Error != "" {
-		return resp, errors.New(resp.Error)
-	}
-	return resp, nil
+	})
 }
 
 func (c *Client) Get(ctx context.Context, key model.PRKey) (api.InboxItem, error) {

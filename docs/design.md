@@ -195,7 +195,7 @@ existing comments. During backfill the daemon keeps only `pr.discovered`.
 
 | Subject | Request | Response |
 |---|---|---|
-| `devinbox.api.inbox.list` | `ListRequest` | `ListResponse`: viewer + all open tracked PRs, no comments, PR-level annotations |
+| `devinbox.api.inbox.list` | `ListRequest` | `ListResponse`: viewer + all open tracked PRs, no comments, PR-level annotations; with `paged`, one page of them in key order after `after`, `next` set until the last page (`api.ListAll`) |
 | `devinbox.api.pr.get` | `GetRequest` | `GetResponse`: one PR with comments and all annotations |
 | `devinbox.api.annotate` | `AnnotateRequest` | `AnnotateResponse`; JSON null value deletes |
 | `devinbox.api.pr.track` | `TrackRequest` | `TrackResponse`: unknown PR is queued for ingestion and replied to at once (`pr.discovered` follows), known PR is a no-op with `known: true` |

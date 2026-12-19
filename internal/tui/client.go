@@ -63,14 +63,11 @@ func dial(natsURL string, onState func(connected bool)) (*client, error) {
 func (c *client) Close() { c.nc.Close() }
 
 func (c *client) List(ctx context.Context) (api.ListResponse, error) {
-	var resp api.ListResponse
-	if err := c.request(ctx, api.SubjectList, api.ListRequest{}, &resp); err != nil {
+	return api.ListAll(ctx, func(ctx context.Context, req api.ListRequest) (api.ListResponse, error) {
+		var resp api.ListResponse
+		err := c.request(ctx, api.SubjectList, req, &resp)
 		return resp, err
-	}
-	if resp.Error != "" {
-		return resp, errors.New(resp.Error)
-	}
-	return resp, nil
+	})
 }
 
 func (c *client) Get(ctx context.Context, key model.PRKey) (api.GetResponse, error) {
